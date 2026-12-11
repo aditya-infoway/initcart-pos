@@ -2,7 +2,7 @@
 // ✅ FIX 1: Barcode scan (Enter) se ab variant auto-add nahi hota. Variant sirf Add/Update button se add hoga.
 // ✅ FIX 2: "Company" entry type sirf Superadmin + Employee ke liye. Normal branch ko hide hai aur hamesha "manual" banta hai.
 //old software page with all functionalities
-
+//src/pages/items/CreateItems.tsx(without theme)
 import React, { useEffect, useState } from "react";
 import { Formik, Form, useField, useFormikContext } from "formik";
 import * as Yup from "yup";

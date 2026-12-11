@@ -1,4 +1,4 @@
-// src/pages/superadmin/StockTransfer.tsx
+// src/pages/superadmin/StockTransfer.tsx(without theme)
 // UPDATED — GST Summary only (table me sirf Rate × Qty = Amount)
 // GST breakup table me nahi, sirf neeche summary card me show hoga
 // + HOLD / RESUME feature for in-progress manual transfers
@@ -15,7 +15,7 @@ import {
   FaArrowLeft, FaExchangeAlt, FaEye, FaPlus,
   FaWarehouse, FaShippingFast, FaClipboardList,
   FaTimesCircle, FaCheckDouble, FaBarcode,
-  FaPause, FaRedoAlt, FaBoxOpen, FaCamera,
+  FaPause, FaRedoAlt, FaBoxOpen, FaCamera, FaPrint
 } from "react-icons/fa";
 import { MdClose, MdSwapHoriz } from "react-icons/md";
 import { HiOutlineDocumentDuplicate } from "react-icons/hi";
@@ -26,6 +26,9 @@ import { useBranchLocationCheck } from "../../hooks/useBranchLocationCheck";
 import { usePermission } from "../../hooks/usePermissions";
 import Pagination from "../../components/common/pagination";
 import { isNativeApp, scanBarcodeWithCamera } from "../../utils/cameraBarcodeScanner";
+
+import { printInvoiceA4 } from "../../utils/printInvoiceA4";
+import { invoiceDataFromPayload } from "../../utils/invoiceFromPayload";
 
 // Add this after the imports
 const safeNumber = (val: any): number => {
@@ -128,6 +131,7 @@ interface TransferDetail extends TransferListItem {
   note: string | null;
   to_branch: number;
   items: TransferItemDetail[];
+  invoice?: any;
 }
 type MsgType = "success" | "error" | "warning";
 
@@ -2387,6 +2391,22 @@ function DetailView({ detail, onBack, onComplete, onCancel }: {
   onComplete: (id: number) => void; onCancel: (id: number) => void;
 }) {
   const items = detail.items || [];
+
+    const handlePrintA4 = () => {
+    if (!detail.invoice) {
+      toast.error("Invoice data not available - backend update pending");
+      return;
+    }
+    const ok = printInvoiceA4(
+      invoiceDataFromPayload(detail.invoice, {
+        title: "STOCK TRANSFER INVOICE",
+        buyerLabel: "Transfer To",
+        invoiceNoLabel: "Transfer No",
+        dateLabel: "Transfer Date",
+      })
+    );
+    if (!ok) toast.error("Popup blocked - please allow popups for this site");
+  };
  
   // ── Per-item helpers (Rate × Qty, Discount, Amount after discount) ──
   const getGross = (i: any): number => safeNumber(i.quantity) * safeNumber(i.rate);
@@ -2425,6 +2445,13 @@ function DetailView({ detail, onBack, onComplete, onCancel }: {
         <span className="text-gray-300">|</span>
         <span className="font-bold text-gray-800">{detail.transfer_no}</span>
         <StatusBadge status={detail.status} />
+        <button
+          onClick={handlePrintA4}
+          className="ml-auto flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-sm"
+          title="Print A4 invoice"
+        >
+          <FaPrint size={13} /> Print A4
+        </button>
       </div>
       <div className="p-5">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">

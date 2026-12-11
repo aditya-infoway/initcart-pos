@@ -1,4 +1,4 @@
-// salesEntryForm.tsx
+// salesEntryForm.tsx(without theme)
 // FULL WIDTH - No side padding, edges touch screen borders
 
 import React, { useEffect, useRef, useState } from "react";

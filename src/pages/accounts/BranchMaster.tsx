@@ -977,8 +977,57 @@ setModalOpen(false);
             
         } catch (err: any) {
             console.error("Submit error:", err.response || err);
-            const errorMsg = err.response?.data?.message || err.response?.data?.email?.[0] || "Failed to save branch";
-            toast.error(errorMsg);
+
+            // ✅ Backend do shapes bhej sakta hai:
+            // 1. create endpoint  → serializer.errors directly: { "phone": ["..."] }
+            // 2. update endpoint  → { "success": false, "errors": { "phone": ["..."] } }
+            const responseData = err.response?.data || {};
+            const errors = responseData.errors || responseData;
+
+            // ✅ 1. MOBILE NUMBER ALREADY EXISTS (sabse pehle — yahi main issue tha)
+            if (errors.phone) {
+                const phoneMsg = Array.isArray(errors.phone) ? errors.phone[0] : errors.phone;
+                toast.error(phoneMsg || "This mobile number is already registered.");
+                return;
+            }
+
+            // ✅ 2. Email already exists
+            if (errors.email) {
+                const emailMsg = Array.isArray(errors.email) ? errors.email[0] : errors.email;
+                toast.error(emailMsg || "Branch with this email already exists.");
+                return;
+            }
+
+            // ✅ 3. Generic message from backend
+            if (responseData.message) {
+                toast.error(responseData.message);
+                return;
+            }
+
+            // ✅ 4. Backend "error" key (e.g. "Password is required")
+            if (responseData.error) {
+                const errMsg = Array.isArray(responseData.error)
+                    ? responseData.error[0]
+                    : responseData.error;
+                toast.error(errMsg);
+                return;
+            }
+
+            // ✅ 5. Koi bhi pehla field error — clean readable message
+            const firstKey = Object.keys(errors)[0];
+            if (firstKey) {
+                const firstVal = errors[firstKey];
+                const msg = Array.isArray(firstVal) ? firstVal[0] : firstVal;
+                toast.error(
+                    typeof msg === "string"
+                        ? msg
+                        : `${firstKey}: ${JSON.stringify(msg)}`
+                );
+                return;
+            }
+
+            // ✅ 6. Fallback
+            toast.error("Failed to save branch. Please check all fields.");
         } finally {
             setIsSubmitting(false);
         }

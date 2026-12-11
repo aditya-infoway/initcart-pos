@@ -264,9 +264,9 @@ const BarcodeScannerInput: React.FC<{
 
     setScanning(true);
     try {
-      const res = await api.get(
-        `b2b-sales/my-branch-items/?barcode=${encodeURIComponent(trimmed)}&limit=5`
-      );
+const res = await api.get(
+  `b2b-sales/my-branch-items-paged/?barcode=${encodeURIComponent(trimmed)}&limit=5`
+);
       const flat = flattenItems(res.data.data || []);
       const match = flat.find(
         (item) => item.barcode && item.barcode.toLowerCase() === trimmed.toLowerCase()
@@ -465,7 +465,7 @@ const B2BSales: React.FC = () => {
       if (search) params.set("query", search);
       if (cursor) params.set("after_id", String(cursor));
 
-      const res = await api.get(`b2b-sales/my-branch-items/?${params.toString()}`);
+      const res = await api.get(`b2b-sales/my-branch-items-paged/?${params.toString()}`);
       if (reqId !== itemsReqIdRef.current) return; // purani request ignore
 
       const flat = flattenItems(res.data.data || []);

@@ -1,4 +1,5 @@
 //old spoftware page with all functionalities
+//src/pages/transactions/PurchaseEntry.tsx(without theme)
 import React, { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Formik, Form, useField } from "formik";

@@ -1,3 +1,4 @@
+//src/pages/items/additems.tsx(without theme)
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { FaEye, FaEdit, FaTrash, FaSearch, FaSync, FaBarcode, FaCamera } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
