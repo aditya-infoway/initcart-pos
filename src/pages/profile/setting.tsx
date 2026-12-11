@@ -1,12 +1,27 @@
+//src/pages/profile/setting.tsx(without theme)
 import React, { useState, useEffect } from "react";
 import api from "../../api/api";
 import { toast } from "react-toastify";
 import { useAuthStore } from "../../store/authStore";
 import Select from "react-select";
+import RichTextEditor from "../../components/common/RichTextEditor";
+import InvoiceBankTermsForm, {
+    EMPTY_INVOICE_FORM,
+    invoiceFormFromData,
+    invoiceFormToPayload,
+    validateInvoiceForm,
+    type InvoiceFormValues,
+} from "../../components/settings/InvoiceBankTermsForm";
 
 const Setting: React.FC = () => {
     const { user } = useAuthStore();
     const isSuperAdmin = user?.role === "superadmin";
+        // Stock Transfer / B2B invoice settings: sirf superadmin + employee
+    const canManageInternalInvoice = user?.role === "superadmin" || user?.role === "employee";
+    const [stInvoice, setStInvoice] = useState<InvoiceFormValues>(EMPTY_INVOICE_FORM);
+    const [b2bInvoice, setB2bInvoice] = useState<InvoiceFormValues>(EMPTY_INVOICE_FORM);
+    const [stSaving, setStSaving] = useState(false);
+    const [b2bSaving, setB2bSaving] = useState(false);
 
     const [gstToggle, setGstToggle] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -18,6 +33,18 @@ const Setting: React.FC = () => {
     const [allBranches, setAllBranches] = useState<{ id: number; branch_name: string }[]>([]);
     const [selectedBranchIds, setSelectedBranchIds] = useState<number[]>([]);
     const [billSettingLoading, setBillSettingLoading] = useState(false);
+
+    // ── Sales invoice (A4): bank details + terms ──
+    const [invoice, setInvoice] = useState({
+        bank_account_holder: "",
+        bank_name: "",
+        bank_account_number: "",
+        bank_ifsc: "",
+        bank_branch: "",
+        bank_upi_id: "",
+        terms: "",
+    });
+    const [invoiceSaving, setInvoiceSaving] = useState(false);
 
     const [prefixValues, setPrefixValues] = useState({
         BP: "",
@@ -52,6 +79,17 @@ const Setting: React.FC = () => {
                     contra: data.contra || "",
                     JE: data.JE || "",
                 });
+                setInvoice({
+                    bank_account_holder: data.sales_bank_account_holder || "",
+                    bank_name: data.sales_bank_name || "",
+                    bank_account_number: data.sales_bank_account_number || "",
+                    bank_ifsc: data.sales_bank_ifsc || "",
+                    bank_branch: data.sales_bank_branch || "",
+                    bank_upi_id: data.sales_bank_upi_id || "",
+                    terms: data.sales_terms_conditions || "",
+                });
+                setStInvoice(invoiceFormFromData(data, "stock_transfer"));
+                setB2bInvoice(invoiceFormFromData(data, "b2b"));
 
                 setSettingExists(true);
             } catch {
@@ -266,6 +304,93 @@ const toggleBranchSelection = async (branchId: number) => {
         }
     };
 
+    /* ---------------- SALES INVOICE: BANK + TERMS ---------------- */
+    const handleInvoiceField = (key: keyof typeof invoice, value: string) => {
+        setInvoice((prev) => ({ ...prev, [key]: value }));
+    };
+
+    const saveInvoiceDetails = async () => {
+        const ifsc = invoice.bank_ifsc.trim().toUpperCase();
+        const acc = invoice.bank_account_number.replace(/\s/g, "");
+        const upi = invoice.bank_upi_id.trim();
+
+        if (ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
+            toast.error("Invalid IFSC code (e.g. SBIN0001234)");
+            return;
+        }
+        if (acc && !/^\d{9,18}$/.test(acc)) {
+            toast.error("Account number must be 9 to 18 digits");
+            return;
+        }
+        if (upi && !/^[\w.\-]{2,256}@[A-Za-z]{2,64}$/.test(upi)) {
+            toast.error("Invalid UPI ID (e.g. name@bank)");
+            return;
+        }
+
+        setInvoiceSaving(true);
+        try {
+            const payload = {
+                sales_bank_account_holder: invoice.bank_account_holder.trim(),
+                sales_bank_name: invoice.bank_name.trim(),
+                sales_bank_account_number: acc,
+                sales_bank_ifsc: ifsc,
+                sales_bank_branch: invoice.bank_branch.trim(),
+                sales_bank_upi_id: upi,
+                sales_terms_conditions: invoice.terms,
+            };
+
+            if (settingExists) {
+                await api.patch("settings-update/", payload);
+            } else {
+                await api.post("settings/", payload);
+                setSettingExists(true);
+            }
+            toast.success("Invoice bank details & terms saved");
+        } catch (err: any) {
+            const data = err.response?.data;
+            const firstFieldError = data && typeof data === "object"
+                ? Object.values(data).flat().find((v) => typeof v === "string")
+                : null;
+            toast.error((firstFieldError as string) || data?.detail || "Failed to save invoice details");
+            console.error(err);
+        } finally {
+            setInvoiceSaving(false);
+        }
+    };
+        /* ---------------- STOCK TRANSFER / B2B INVOICE: BANK + TERMS ---------------- */
+    const saveInternalInvoice = async (prefix: "stock_transfer" | "b2b") => {
+        const values = prefix === "stock_transfer" ? stInvoice : b2bInvoice;
+        const setSaving = prefix === "stock_transfer" ? setStSaving : setB2bSaving;
+        const label = prefix === "stock_transfer" ? "Stock transfer" : "B2B sales";
+
+        const validationError = validateInvoiceForm(values);
+        if (validationError) {
+            toast.error(validationError);
+            return;
+        }
+
+        setSaving(true);
+        try {
+            const payload = invoiceFormToPayload(values, prefix);
+            if (settingExists) {
+                await api.patch("settings-update/", payload);
+            } else {
+                await api.post("settings/", payload);
+                setSettingExists(true);
+            }
+            toast.success(`${label} invoice bank details & terms saved`);
+        } catch (err: any) {
+            const data = err.response?.data;
+            const firstFieldError = data && typeof data === "object"
+                ? Object.values(data).flat().find((v) => typeof v === "string")
+                : null;
+            toast.error((firstFieldError as string) || data?.detail || "Failed to save invoice details");
+            console.error(err);
+        } finally {
+            setSaving(false);
+        }
+    };
+
     // Options for react-select
     const branchOptions = allBranches.map(b => ({
         value: b.id,
@@ -457,8 +582,132 @@ const toggleBranchSelection = async (branchId: number) => {
     </div>
 )}
 
+            {/* -------- SALES INVOICE (A4): BANK DETAILS + TERMS -------- */}
+            <div className="mt-6 border-t pt-4">
+                <span className="font-medium text-gray-700 block">Sales Invoice (A4) — Bank Details &amp; Terms</span>
+                <p className="text-xs text-gray-400 mt-1 mb-4"/>
+                    
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                        <label className="text-sm font-medium text-gray-600">Account Holder Name</label>
+                        <input
+                            type="text"
+                            value={invoice.bank_account_holder}
+                            onChange={(e) => handleInvoiceField("bank_account_holder", e.target.value)}
+                            maxLength={150}
+                            placeholder="e.g. ABC Traders"
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-sm font-medium text-gray-600">Bank Name</label>
+                        <input
+                            type="text"
+                            value={invoice.bank_name}
+                            onChange={(e) => handleInvoiceField("bank_name", e.target.value)}
+                            maxLength={100}
+                            placeholder="e.g. State Bank of India"
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-sm font-medium text-gray-600">Account Number</label>
+                        <input
+                            type="text"
+                            inputMode="numeric"
+                            value={invoice.bank_account_number}
+                            onChange={(e) => handleInvoiceField("bank_account_number", e.target.value.replace(/[^\d]/g, ""))}
+                            maxLength={18}
+                            placeholder="9 to 18 digits"
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-sm font-medium text-gray-600">IFSC Code</label>
+                        <input
+                            type="text"
+                            value={invoice.bank_ifsc}
+                            onChange={(e) => handleInvoiceField("bank_ifsc", e.target.value.toUpperCase())}
+                            maxLength={11}
+                            placeholder="e.g. SBIN0001234"
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-sm font-medium text-gray-600">Bank Branch</label>
+                        <input
+                            type="text"
+                            value={invoice.bank_branch}
+                            onChange={(e) => handleInvoiceField("bank_branch", e.target.value)}
+                            maxLength={100}
+                            placeholder="e.g. Navrangpura, Ahmedabad"
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-sm font-medium text-gray-600">UPI ID</label>
+                        <input
+                            type="text"
+                            value={invoice.bank_upi_id}
+                            onChange={(e) => handleInvoiceField("bank_upi_id", e.target.value)}
+                            maxLength={100}
+                            placeholder="e.g. abctraders@sbi"
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                        />
+                    </div>
+                </div>
+
+                <div className="mt-4">
+                    <label className="text-sm font-medium text-gray-600 block mb-1">
+                        Terms &amp; Conditions
+                  
+                    </label>
+                    <RichTextEditor
+                        value={invoice.terms}
+                        onChange={(html) => handleInvoiceField("terms", html)}
+                        placeholder="e.g. 1. Goods once sold will not be taken back..."
+                        minHeight={150}
+                    />
+                </div>
+
+                <div className="flex justify-center mt-4">
+                    <button
+                        onClick={saveInvoiceDetails}
+                        disabled={invoiceSaving}
+                        className="px-6 h-10 bg-indigo-600 text-white rounded hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                        {invoiceSaving ? "Saving..." : "Save Invoice Details"}
+                    </button>
+                </div>
+            </div>
+
+                        {/* -------- STOCK TRANSFER + B2B INVOICE (A4): superadmin / employee only -------- */}
+            {canManageInternalInvoice && (
+                <>
+                    <InvoiceBankTermsForm
+                        title="Stock Transfer Invoice (A4) — Bank Details & Terms"
+                        description="Ye details stock transfer ke A4 invoice me dikhengi. Khali chhodoge to wo section nahi aayega."
+                        values={stInvoice}
+                        onChange={setStInvoice}
+                        onSave={() => saveInternalInvoice("stock_transfer")}
+                        saving={stSaving}
+                        buttonClass="bg-purple-600 hover:bg-purple-700"
+                    />
+                    <InvoiceBankTermsForm
+                        title="B2B Sales Invoice (A4) — Bank Details & Terms"
+                        description="Ye details B2B sales ke A4 invoice me dikhengi. Khali chhodoge to wo section nahi aayega."
+                        values={b2bInvoice}
+                        onChange={setB2bInvoice}
+                        onSave={() => saveInternalInvoice("b2b")}
+                        saving={b2bSaving}
+                        buttonClass="bg-teal-600 hover:bg-teal-700"
+                    />
+                </>
+            )}
+
             {/* -------- PREFIX SETTINGS -------- */}
-            <div>
+            <div className="mt-6 border-t pt-4">
                 <span className="font-medium text-gray-700">Prefix</span>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">

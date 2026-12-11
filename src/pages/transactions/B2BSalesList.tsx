@@ -2,13 +2,15 @@
 // B2B SALES LIST — server-side pagination + search + filters (fast for any data size)
 
 import React, { useEffect, useState } from "react";
-import { FaEye, FaSearch, FaFilter, FaTimes, FaFileExcel, FaPlus, FaBan } from "react-icons/fa";
+import { FaEye, FaSearch, FaFilter, FaTimes, FaFileExcel, FaPlus, FaBan, FaPrint } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import * as XLSX from "xlsx";
 import api from "../../api/api";
 import { usePermission } from "../../hooks/usePermissions";
 import Pagination from "../../components/common/pagination";
+import { printInvoiceA4 } from "../../utils/printInvoiceA4";
+import { invoiceDataFromPayload } from "../../utils/invoiceFromPayload";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 interface B2BSaleItem {
@@ -40,6 +42,7 @@ interface B2BSale {
   items?: B2BSaleItem[];
   note?: string;
   created_by_name?: string;
+  invoice?: any;
 }
 
 interface PaginatedResponse {
@@ -252,6 +255,23 @@ const B2BSalesList: React.FC = () => {
     }
   };
 
+    // ─── Print A4 invoice ─────────────────────────────────────────────────
+  const handlePrintA4 = () => {
+    if (!selectedSale?.invoice) {
+      toast.error("Invoice data not available - backend update pending");
+      return;
+    }
+    const ok = printInvoiceA4(
+      invoiceDataFromPayload(selectedSale.invoice, {
+        title: "TAX INVOICE",
+        buyerLabel: "Bill To",
+        invoiceNoLabel: "Sale No",
+        dateLabel: "Sale Date",
+      })
+    );
+    if (!ok) toast.error("Popup blocked - please allow popups for this site");
+  };
+
   // ─── Cancel Sale ──────────────────────────────────────────────────────
   const handleCancelSale = async (saleId: number) => {
     if (!window.confirm("Do you want to cancel this B2B Sale? Unverified items stock will be recovered.")) return;
@@ -317,15 +337,24 @@ const B2BSalesList: React.FC = () => {
             </h1>
             {getStatusBadge(selectedSale.status)}
           </div>
-          {selectedSale.status === "pending" && (
+          <div className="flex items-center gap-2">
             <button
-              onClick={() => handleCancelSale(selectedSale.id)}
-              disabled={cancelling}
-              className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition disabled:opacity-50"
+              onClick={handlePrintA4}
+              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition shadow"
+              title="Print A4 invoice"
             >
-              <FaBan size={14} /> {cancelling ? "Cancelling..." : "Cancel Sale"}
+              <FaPrint size={14} /> Print A4
             </button>
-          )}
+            {selectedSale.status === "pending" && (
+              <button
+                onClick={() => handleCancelSale(selectedSale.id)}
+                disabled={cancelling}
+                className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition disabled:opacity-50"
+              >
+                <FaBan size={14} /> {cancelling ? "Cancelling..." : "Cancel Sale"}
+              </button>
+            )}
+          </div>
         </div>
 
         {detailLoading ? (

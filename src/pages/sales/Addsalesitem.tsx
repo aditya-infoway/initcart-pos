@@ -1,3 +1,4 @@
+//addsalesitem.tsx(without theme)
 import React, { useEffect, useState, useRef } from "react";
 import { FaEye, FaPrint, FaSearch, FaFilter, FaTimes, FaFileExcel, FaPlus } from "react-icons/fa"
 import { useNavigate } from "react-router-dom";
@@ -6,6 +7,7 @@ import * as XLSX from "xlsx";
 import api from "../../api/api";
 import { usePermission } from "../../hooks/usePermissions";
 import Pagination from "../../components/common/pagination";
+import { printInvoiceA4, type InvoiceData } from "../../utils/printInvoiceA4";
 
 const VARIANTS_PER_PAGE = 10;
 
@@ -41,6 +43,8 @@ const Addsalesitem: React.FC = () => {
   const [variants, setVariants] = useState<any[]>([]);
   const [selectedItem, setSelectedItem] = useState<number | null>(null);
   const [selectedReceipt, setSelectedReceipt] = useState<any | null>(null);
+  const [gstNumber, setGstNumber] = useState("");
+  const [partyGstNumber, setPartyGstNumber] = useState("");
 
   const [initialLoading, setInitialLoading] = useState<boolean>(true);
   const [fetching, setFetching] = useState<boolean>(false);
@@ -56,6 +60,18 @@ const Addsalesitem: React.FC = () => {
   const [variantPage, setVariantPage] = useState(1);
 
   const reqIdRef = useRef(0);   // late aaye purane response ignore karne ke liye
+
+  useEffect(() => {
+    const fetchGstNumber = async () => {
+      try {
+        const res = await api.get("/auth/me/");
+        setGstNumber(res.data?.data?.gst_number || "");
+      } catch (err) {
+        console.error("Failed to fetch branch GST number:", err);
+      }
+    };
+    fetchGstNumber();
+  }, []);
 
   const mapSale = (item: any) => ({
     id: item.id,
@@ -247,18 +263,61 @@ const Addsalesitem: React.FC = () => {
       const res = await api.get(`sale-receipt/${itemId}/`, {
         headers: { Authorization: `Bearer ${sessionStorage.getItem("token")}` },
       });
-      setSelectedReceipt(res.data);
+      const receipt = res.data;
+
+      // ✅ Naya backend customer_gst_no deta hai -> extra API calls ki zarurat nahi.
+      // Purana backend (key hi nahi) ho to neeche wala fallback chalega.
+      let customerGstNumber: string = receipt.customer_gst_no ?? "";
+
+      if (receipt.customer_gst_no === undefined) {
+        const customer = receipt.customer;
+        const customerId =
+          receipt.customer_id ??
+          receipt.account_id ??
+          (typeof customer === "number" ? customer : customer?.id);
+        customerGstNumber = customer?.gst_no || "";
+
+        try {
+          if (!customerGstNumber && customerId != null) {
+            const accountRes = await api.get(`account/${customerId}/`);
+            customerGstNumber = accountRes.data?.gst_no || "";
+          } else if (!customerGstNumber && receipt.customer_name) {
+            const accountsRes = await api.get("account/", {
+              params: { search: receipt.customer_name },
+            });
+            const accounts = Array.isArray(accountsRes.data)
+              ? accountsRes.data
+              : accountsRes.data?.results || [];
+            const customerAccount = accounts.find(
+              (account: any) =>
+                account.account_name?.trim().toLowerCase() ===
+                receipt.customer_name.trim().toLowerCase()
+            );
+            customerGstNumber = customerAccount?.gst_no || "";
+          }
+        } catch (gstError) {
+          console.error("Failed to fetch customer GST number:", gstError);
+        }
+      }
+
+      setPartyGstNumber(customerGstNumber);
+      setSelectedReceipt(receipt);
     } catch (err) {
       console.error("Failed to fetch receipt:", err);
+      toast.error("Failed to load receipt");
     }
   };
 
+  // ── 80mm thermal print (as it is) ──
   const handlePrint = () => {
     const printContents = document.getElementById("print-area")?.innerHTML;
     if (!printContents) return;
 
     const printWindow = window.open("", "_blank");
-    if (!printWindow) return;
+    if (!printWindow) {
+      toast.error("Popup blocked - please allow popups for this site");
+      return;
+    }
 
     printWindow.document.write(`
       <html>
@@ -290,6 +349,100 @@ const Addsalesitem: React.FC = () => {
       printWindow.print();
       printWindow.close();
     }, 500);
+  };
+
+    const paymentsHtml = (r: any): string => {
+    const rows = r.payments || [];
+    const due = Number(r.balance_due || 0);
+    if (!rows.length && due <= 0) return "";
+    const esc = (s: any) =>
+      String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as any)[c]);
+    const lines = rows.map((p: any) =>
+      `<tr><td>${esc(p.mode)} – ${esc(p.account)}${p.method ? ` (${esc(p.method)})` : ""}</td>` +
+      `<td style="text-align:right">₹${Number(p.amount).toFixed(2)}</td></tr>`).join("");
+    const dueLine = due > 0
+      ? `<tr><td><b>Balance (Credit)</b></td><td style="text-align:right"><b>₹${due.toFixed(2)}</b></td></tr>` : "";
+    return `<div style="margin-bottom:6px"><b>Payment Details</b>` +
+      `<table style="width:100%;font-size:11px;border-collapse:collapse">${lines}${dueLine}</table></div>`;
+  };
+
+  // ── A4 invoice: receipt API data -> InvoiceData ──
+  const buildInvoiceData = (r: any): InvoiceData => {
+    const b = r.branch_details || {};
+    const c = r.customer_details || {};
+    const inv = r.invoice_settings || {};   // ✅ Settings se: bank details + terms
+
+    return {
+      title: "TAX INVOICE",
+      invoiceNo: r.bill_no ?? "",
+      date: r.date ?? "",
+      time: r.time ?? "",
+      dueDate: r.due_date ?? "",
+      paymentTerms: r.payment_summary || r.payment_mode || "",
+      placeOfSupply: r.customer_state || c.state || "",
+      createdBy: r.created_by_name ?? "",
+      seller: {
+        name: b.name || r.branch_name || "Branch",
+        address: b.address || r.address || "",
+        city: b.city,
+        state: b.state || r.branch_state,
+        pincode: b.pincode,
+        phone: b.phone,
+        email: b.email,
+        gstin: b.gst_number || gstNumber,
+        pan: b.pan_number,
+        logoUrl: b.logo_url,
+        accountHolder: inv.bank_account_holder,
+        bankName: inv.bank_name,
+        accountNumber: inv.bank_account_number,
+        ifsc: inv.bank_ifsc,
+        bankBranch: inv.bank_branch,
+        upiId: inv.bank_upi_id,
+      },
+      buyer: {
+        name: c.name || r.customer_name || "-",
+        address: c.address,
+        city: c.city,
+        state: c.state || r.customer_state,
+        pincode: c.pincode,
+        phone: c.mobile || c.phone || r.mobile,
+        email: c.email,
+        gstin: c.gst_no || partyGstNumber,
+        pan: c.pan_no,
+      },
+      items: (r.items || []).map((it: any) => ({
+        name: it.name ?? "-",
+        variant: [it.size, it.color].filter((x: string) => x && x !== "-").join(" / "),
+        hsn: it.hsn_code,
+        qty: Number(it.qty ?? 0),
+        unit: it.unit,
+        rate: Number(it.price ?? 0),
+        discountPercent: Number(it.discount_percent ?? 0),
+        taxable: Number(it.basic ?? 0),
+        taxPercent: Number(it.tax_percent ?? 0),
+        cgst: Number(it.cgst ?? 0),
+        sgst: Number(it.sgst ?? 0),
+        igst: Number(it.igst ?? 0),
+        amount: Number(it.amount ?? 0),
+      })),
+      totalTaxable: Number(r.total_basic ?? 0),
+      totalDiscount: Number(r.total_discount ?? 0),
+      totalTax: Number(r.tax_amount ?? 0),
+      freight: Number(r.freight ?? 0),
+      otherExpense: Number(r.other_expense ?? 0),
+      roundOff: Number(r.round_off ?? 0),
+      grandTotal: Number(r.grand_total ?? 0),
+      narration: r.narration ?? "",
+      gstInclusive: !!r.gst_inclusive,
+      taxMode: r.is_igst ? "igst" : "cgst_sgst",
+      termsHtml: paymentsHtml(r) + (inv.terms_conditions || ""), // ✅ declaration se upar dikhega
+    };
+  };
+
+  const handlePrintA4 = () => {
+    if (!selectedReceipt) return;
+    const ok = printInvoiceA4(buildInvoiceData(selectedReceipt));
+    if (!ok) toast.error("Popup blocked - please allow popups for this site");
   };
 
   if (initialLoading) {
@@ -400,6 +553,7 @@ const Addsalesitem: React.FC = () => {
                   <option value="cash">Cash</option>
                   <option value="bank">Bank</option>
                   <option value="credit">Credit</option>
+                  <option value="split">Split</option>
                 </select>
               </div>
             </div>
@@ -447,6 +601,8 @@ const Addsalesitem: React.FC = () => {
                           ? "bg-green-100 text-green-800"
                           : item.terms?.toLowerCase() === "bank"
                             ? "bg-blue-100 text-blue-800"
+                              : item.terms?.toLowerCase() === "split"
+                              ? "bg-purple-100 text-indigo-800"
                             : "bg-gray-100 text-gray-800"
                       }`}>
                       {item.terms || "-"}
@@ -461,8 +617,8 @@ const Addsalesitem: React.FC = () => {
                   <td className="p-3 border border-gray-200 whitespace-nowrap">₹{Number(item.F_O_R || 0).toFixed(2)}</td>
                   <td className="p-3 border border-gray-200 whitespace-nowrap font-semibold">₹{Number(item.grand_total || 0).toFixed(2)}</td>
                   <td className="p-3 border border-gray-200 whitespace-nowrap text-sm text-gray-600">
-  {item.created_by_name || "-"}
-</td>
+                    {item.created_by_name || "-"}
+                  </td>
                   <td className="p-3 border border-gray-200 whitespace-nowrap text-center">
                     <button
                       onClick={() => handleViewVariants(item.id)}
@@ -540,19 +696,23 @@ const Addsalesitem: React.FC = () => {
       {/* Receipt Modal */}
       {selectedReceipt && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex justify-center items-start pt-20 z-50">
-          <div className="bg-white w-11/12 md:w-3/4 lg:w-1/2 rounded-xl shadow-2xl p-5">
+          <div className="bg-white w-11/12 md:w-3/4 lg:w-1/2 rounded-xl shadow-2xl p-5 max-h-[85vh] overflow-y-auto">
             <div id="print-area">
               <div className="text-center mb-4">
                 <h2 className="text-lg font-semibold">{selectedReceipt.branch_name ?? "Branch Name"}</h2>
                 <p className="text-sm">{selectedReceipt.address ?? "Branch Address"}</p>
+                {(selectedReceipt.branch_details?.gst_number || gstNumber) && (
+                  <p className="text-sm">GST No: {selectedReceipt.branch_details?.gst_number || gstNumber}</p>
+                )}
                 <hr className="my-2 border-t" />
               </div>
 
               <div className="text-sm mb-2">
                 <p><strong>Bill No:</strong> {selectedReceipt.bill_no ?? "-"} &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<strong>Date:</strong> {selectedReceipt.date ?? "-"}</p>
-                <p><strong>Customer:</strong> {selectedReceipt.customer_name ?? "-"} &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;  <strong>Time:</strong> {selectedReceipt.time ?? "-"}</p>
+                <p><strong>Customer:</strong> {selectedReceipt.customer_name ?? "-"} &nbsp; &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <strong>Time:</strong> {selectedReceipt.time ?? "-"}</p>
                 <p><strong>Mobile:</strong> {selectedReceipt.mobile ?? "-"}</p>
                 <p><strong>Payment Mode:</strong> {selectedReceipt.payment_mode ?? "-"}</p>
+                <p><strong>Party GST Number:</strong> {partyGstNumber}</p>
               </div>
 
               <hr className="my-2 border-t" />
@@ -624,6 +784,24 @@ const Addsalesitem: React.FC = () => {
                 </div>
               </div>
 
+                              {selectedReceipt.payments?.length > 0 && (
+                  <div className="mt-2 text-xs space-y-0.5">
+                    <p className="font-bold">Payment Details</p>
+                    {selectedReceipt.payments.map((p: any, i: number) => (
+                      <div key={i} className="flex justify-between">
+                        <span>{p.mode} – {p.account}{p.method ? ` (${p.method})` : ""}</span>
+                        <span>₹{Number(p.amount).toFixed(2)}</span>
+                      </div>
+                    ))}
+                    {Number(selectedReceipt.balance_due) > 0 && (
+                      <div className="flex justify-between font-bold">
+                        <span>Balance (Credit)</span>
+                        <span>₹{Number(selectedReceipt.balance_due).toFixed(2)}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
               <hr className="my-2 border-t" />
 
               <div className="text-center mt-3 text-sm font-semibold">
@@ -631,7 +809,7 @@ const Addsalesitem: React.FC = () => {
               </div>
             </div>
 
-            <div className="text-center mt-5">
+            <div className="text-center mt-5 flex flex-wrap justify-center gap-3">
               <button
                 onClick={() => setSelectedReceipt(null)}
                 className="bg-green-600 hover:bg-green-700 text-white px-8 py-2 rounded shadow"
@@ -640,9 +818,18 @@ const Addsalesitem: React.FC = () => {
               </button>
               <button
                 onClick={handlePrint}
-                className="bg-blue-600 hover:bg-blue-700 text-white px-8 py-2 rounded ml-3"
+                className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded shadow"
+                title="Thermal receipt (80mm)"
               >
                 Print
+              </button>
+              <button
+                onClick={handlePrintA4}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded shadow flex items-center gap-2"
+                title="Full A4 tax invoice"
+              >
+                <FaPrint size={13} />
+                Print A4
               </button>
             </div>
           </div>

@@ -1,4 +1,4 @@
-// src/api/api.ts
+// src/api/api.ts(without theme)
 import axios from "axios";
 import { useAuthStore } from "../store/authStore";
 
@@ -7,7 +7,7 @@ import { useAuthStore } from "../store/authStore";
 const api = axios.create({
   baseURL: import.meta.env.PROD
     ? "/api/pos/"
-    : "http://localhost:8000/api/pos/",
+    : "https://api.initcart.com/api/pos/",
 });
 
 api.interceptors.request.use(

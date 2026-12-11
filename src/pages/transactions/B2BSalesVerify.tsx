@@ -1,4 +1,4 @@
-// src/pages/branch/B2BSalesVerify.tsx
+// src/pages/branch/B2BSalesVerify.tsx(without theme)
 import { useState, useEffect, useMemo } from "react";
 import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
